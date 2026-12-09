@@ -15,7 +15,7 @@
 ### 安装
 
 1. 在浏览器中安装 [Tampermonkey](https://www.tampermonkey.net/) 等用户脚本管理器。
-2. 直接点击安装：[linebaowu-focus-v2.user.js](https://raw.githubusercontent.com/wfles/linebaowu-focus/main/linebaowu-focus-v2.user.js)（或复制文件内容到油猴中新建脚本并保存）。
+2. 前往 [Greasy Fork 脚本页](https://greasyfork.org/zh-CN/scripts/609950) 一键安装（也可直接点击 [GitHub Raw 直链](https://raw.githubusercontent.com/wfles/linebaowu-focus/main/linebaowu-focus-v2.user.js) 安装）。
 
 ### 使用
 

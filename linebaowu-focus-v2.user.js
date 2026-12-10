@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         线报屋 · 聚焦筛选
 // @namespace    https://github.com/wfles/linebaowu-focus
-// @version      2.3.0
+// @version      2.3.1
 // @description  为线报屋（hxm5.com）提供类别与持卡精准筛选、居中单栏降噪、弹框键盘速览、时间分组收藏与原生深色适配，只看真正用得上的线报。
 // @author       wfles
 // @license      MIT
@@ -331,6 +331,8 @@
     const ANY_BANK = /不限银行|任意银行|所有银行|全行通用|其他银行的?(?:信用卡|借记卡|储蓄卡)(?:也|亦|均|都)?(?:可以|可(?!能)|能|支持)/;
     const DEBIT_ALTERNATIVE = /(?:储蓄卡|借记卡)(?:(?:也|亦|均|都)(?:可以|可(?!能)|能|支持)|可(?:参加|参与|领取|使用|支付))|信用卡(?:或|和|、|\/)(?:储蓄卡|借记卡)|(?:储蓄卡|借记卡)(?:和|或|、|\/)信用卡|(?:不(?:限|用|需要)|无需)信用卡/;
     const CREDIT_ALTERNATIVE = /信用卡(?:(?:也|亦|均|都)(?:可以|可(?!能)|能|支持)|可(?:参加|参与|领取|使用|支付))|信用卡(?:或|和|、|\/)(?:储蓄卡|借记卡)|(?:储蓄卡|借记卡)(?:和|或|、|\/)信用卡|(?:不(?:限|用|需要)|无需)(?:储蓄卡|借记卡)/;
+    const CREDIT_TERM = /(?<!还)信用卡/;
+    const CREDIT_CHANNEL_REPAY = /(?:APP|手机银行|云闪付|支付宝|微信)\s*信用卡(?:还款|账单)/i;
     const CREDIT_REQUIREMENT = /(?:仅限|仅支持|须(?:使用|持有|绑定|用)|必须|限用|只限).{0,48}信用卡|信用卡.{0,12}(?:专享|限定|专用|持卡人限定|用户限定)|限.{0,35}信用卡(?:用户|持卡人)/;
     const DEBIT_TERM = /(?:借记卡|储蓄卡|一类卡|二类卡|工资卡)/;
     const DEBIT_REQUIREMENT = /(?:仅限|仅支持|须(?:使用|持有|绑定|用)|必须|限用|只限).{0,48}(?:借记卡|储蓄卡|一类卡|二类卡|工资卡)|(?:借记卡|储蓄卡|一类卡|二类卡|工资卡).{0,12}(?:专享|限定|专用|持卡人限定|用户限定)|限.{0,35}(?:借记卡|储蓄卡|一类卡|二类卡|工资卡)(?:用户|持卡人)/;
@@ -345,7 +347,7 @@
     const LOW_CONTEXT = /^(?:速度|快去|快来|大水|有水|有货|手慢无|速来|冲一下|捡漏|上车|快冲|新一轮)(?:[\s,，、。.!！]*(?:速度|有水|快冲|速来|手慢无|来不及解释了))*[\s,，、。.!！]*$/;
     const VAGUE_PAYMENT_REWARD = /^(?:试试|抽|领|速领)\s*[\d.]*\s*(?:元)?(?:通用)?立减金[\s。！!]*$/;
     const REGION_LIMIT = /仅限.{0,15}(?:地区|市内|省内|本地|居民)|(?:某市|某省|[\p{Script=Han}]{2,8}(?:省|市))(?:用户|专属|专享|限定)/u;
-    const RULESET_VERSION = '2.1.1';
+    const RULESET_VERSION = '2.3.1';
     const RULES = {
         restrictedCreditCard: '未持有该银行信用卡',
         restrictedDebitCard: '未持有该银行借记卡',
@@ -416,12 +418,14 @@
         for (const statement of text.split(/[\n。！？!?；;]/)) {
             if (!statement.trim() || CARD_QUESTION.test(statement)) continue;
 
+            let creditChecked = false;
             const creditReq = statement.match(CREDIT_REQUIREMENT);
             if (creditReq) {
                 const context = statement.slice(Math.max(0, creditReq.index - 30), creditReq.index + creditReq[0].length + 12);
                 const named = extractBanksFrom(context, matcher);
                 const targets = named.length ? named : (extractBanksFrom(statement, matcher).length ? [] : allTextBanks);
                 if (targets.length) {
+                    creditChecked = true;
                     const canUseCredit = targets.some(bank => ownedCredit.includes(bank));
                     const canUseDebit = hasDebitAlt && targets.some(bank => ownedDebit.includes(bank));
                     if (!canUseCredit && !canUseDebit) {
@@ -432,10 +436,31 @@
                             reason: anyOwned ? RULES.restrictedCreditCard : RULES.restrictedBank,
                         };
                     }
-                    continue;
+                }
+            }
+            if (!creditChecked && CREDIT_TERM.test(statement)) {
+                for (const match of statement.matchAll(/(?<!还)信用卡/g)) {
+                    const around = statement.slice(Math.max(0, match.index - 8), match.index + 8);
+                    if (CREDIT_CHANNEL_REPAY.test(around)) continue;
+                    const rawPrefix = statement.slice(Math.max(0, match.index - 14), match.index);
+                    const tightPrefix = rawPrefix.split(/借记卡|储蓄卡|一类卡|二类卡|工资卡|用|给|帮|从|在|向|还|转|，|,/).at(-1) || '';
+                    const targets = extractBanksFrom(tightPrefix, matcher);
+                    if (!targets.length) continue;
+                    creditChecked = true;
+                    const canUseCredit = targets.some(bank => ownedCredit.includes(bank));
+                    const canUseDebit = hasDebitAlt && targets.some(bank => ownedDebit.includes(bank));
+                    if (!canUseCredit && !canUseDebit) {
+                        const anyOwned = targets.some(bank => ownedAny.has(bank));
+                        return {
+                            rule: anyOwned ? 'restrictedCreditCard' : 'restrictedBank',
+                            evidence: statement,
+                            reason: anyOwned ? RULES.restrictedCreditCard : RULES.restrictedBank,
+                        };
+                    }
                 }
             }
 
+            let debitChecked = false;
             const debitReq = statement.match(DEBIT_REQUIREMENT);
             const directDebit = !debitReq && statement.match(DEBIT_TERM);
             if (debitReq || directDebit) {
@@ -446,6 +471,7 @@
                 const named = extractBanksFrom(context, matcher);
                 const targets = named.length ? named : (debitReq && !extractBanksFrom(statement, matcher).length ? allTextBanks : []);
                 if (targets.length) {
+                    debitChecked = true;
                     const canUseDebit = targets.some(bank => ownedDebit.includes(bank));
                     const canUseCredit = hasCreditAlt && targets.some(bank => ownedCredit.includes(bank));
                     if (!canUseDebit && !canUseCredit) {
@@ -456,9 +482,9 @@
                             reason: anyOwned ? RULES.restrictedDebitCard : RULES.restrictedBank,
                         };
                     }
-                    continue;
                 }
             }
+            if (creditChecked || debitChecked) continue;
 
             if (BANK_EVENT_CONTEXT.test(statement)) {
                 const named = extractBanksFrom(statement, matcher);
